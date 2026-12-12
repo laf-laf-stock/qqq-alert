@@ -21,10 +21,12 @@ def load_weekly():
     if hasattr(close, "columns"):  # 버전에 따라 열 구조가 다를 수 있음
         close = close[TICKER]
     close = close.dropna()
-    # 아직 끝나지 않은 이번 주 막대는 제외 (금요일 이전에 실행한 경우 대비)
+    # 아직 끝나지 않은 이번 주 막대는 제외 (금요일 마감 전에 실행한 경우 대비)
+    # 주봉 날짜는 그 주 월요일 0시(UTC) 기준이고, 금요일 미국장 마감은 약 21시(UTC)예요.
+    # 월요일 + 4일 22시 = 금요일 22시(UTC)부터 완성된 주봉으로 봐요.
     now_utc = datetime.now(timezone.utc)
     last_start = close.index[-1].to_pydatetime().replace(tzinfo=timezone.utc)
-    if now_utc < last_start + timedelta(days=5, hours=22):
+    if now_utc < last_start + timedelta(days=4, hours=22):
         close = close.iloc[:-1]
     return close
 
@@ -34,7 +36,8 @@ def build_message(close):
     ma200 = close.rolling(200).mean()
 
     c, c_prev = float(close.iloc[-1]), float(close.iloc[-2])
-    lines = [f"[{TICKER} 주간 점검] 기준일 {close.index[-1].date()}",
+    week_end = close.index[-1].date() + timedelta(days=4)  # 그 주 금요일
+    lines = [f"[{TICKER} 주간 점검] 기준일 {week_end} (주봉 마감)",
              f"주봉 종가: ${c:,.2f}"]
     alert = False
 
