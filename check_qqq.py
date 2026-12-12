@@ -1,7 +1,12 @@
-"""QQQ·TQQQ·SOXL 주봉 종가 기준 100주/200주 이동평균선 + RSI 점검, 텔레그램 알림."""
+"""SPY·QQQ·TQQQ·SOXL 주봉 종가 기준 100주/200주 이동평균선 + RSI 점검, 텔레그램 알림.
+
+안전 장치: '이번 주 금요일 마감 주봉'이 확인될 때까지 다시 조회하고,
+끝까지 확인되지 않으면 직전 주 데이터로 신호를 내지 않고 '확인 불가' 메시지를 보내요.
+"""
 import json
 import os
 import sys
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -12,16 +17,32 @@ import yfinance as yf
 #   near      : 이동평균선까지 이 % 이내로 가까워지면 접근 알림
 #   rsi_alert : 주봉 RSI가 RSI_LIMIT 이하일 때 알림을 보낼지 (값 자체는 항상 표시)
 TICKERS = {
+    "SPY": {"near": 5.0, "rsi_alert": False},
     "QQQ": {"near": 5.0, "rsi_alert": False},
     "TQQQ": {"near": 10.0, "rsi_alert": True},
     "SOXL": {"near": 10.0, "rsi_alert": True},
 }
 RSI_PERIOD = 14
 RSI_LIMIT = 30
+MAX_TRIES = 6      # 최신 주봉이 확인될 때까지 최대 조회 횟수
+WAIT_SEC = 240     # 조회 사이 대기 시간(초) → 최대 약 20분
 KST = timezone(timedelta(hours=9))
 
 
-def load_weekly(ticker):
+def expected_week_start(now_utc):
+    """지금 기준으로 '마감이 끝난 가장 최근 주'의 월요일 날짜.
+
+    금요일 21:30(UTC) 이후에는 그 주가, 그 전에는 직전 주가 기준이에요.
+    (겨울철 미국장 마감 21:00 UTC + 30분 여유. 서머타임에는 더 일찍 마감해요.)
+    """
+    monday = (now_utc - timedelta(days=now_utc.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    if now_utc < monday + timedelta(days=4, hours=21, minutes=30):
+        monday -= timedelta(days=7)
+    return monday.date()
+
+
+def load_weekly(ticker, expected):
     df = yf.download(ticker, period="10y", interval="1wk",
                      auto_adjust=False, progress=False)
     if df.empty:
@@ -30,13 +51,10 @@ def load_weekly(ticker):
     if hasattr(close, "columns"):  # 버전에 따라 열 구조가 다를 수 있음
         close = close[ticker]
     close = close.dropna()
-    # 아직 끝나지 않은 이번 주 막대는 제외 (금요일 마감 전에 실행한 경우 대비)
-    # 주봉 날짜는 그 주 월요일 0시(UTC) 기준이고, 금요일 미국장 마감은 약 21시(UTC)예요.
-    # 월요일 + 4일 22시 = 금요일 22시(UTC)부터 완성된 주봉으로 봐요.
-    now_utc = datetime.now(timezone.utc)
-    last_start = close.index[-1].to_pydatetime().replace(tzinfo=timezone.utc)
-    if now_utc < last_start + timedelta(days=4, hours=22):
-        close = close.iloc[:-1]
+    # 아직 끝나지 않은 주(기준 주보다 뒤의 막대)는 제외
+    close = close[[d.date() <= expected for d in close.index]]
+    if close.empty:
+        raise RuntimeError("완성된 주봉 데이터가 없어요.")
     return close
 
 
@@ -96,15 +114,23 @@ def analyze(ticker, cfg, close):
             return None if v != v else round(float(v), 2)
         rows.append({"date": str(d.date()), "close": f(close),
                      "ma100": f(ma100), "ma200": f(ma200), "rsi": f(rsi)})
-    return alert, lines, {"near": cfg["near"], "rows": rows}
+    return alert, lines, {"near": cfg["near"], "asof": str(week_end), "rows": rows}
 
 
-def save_data(data):
-    """나중에 만들 웹페이지가 읽을 데이터 파일."""
+def save_data(new_tickers):
+    """나중에 만들 웹페이지가 읽을 데이터 파일. 이번에 갱신 못 한 종목은 기존 값을 유지해요."""
+    path = "docs/data.json"
+    tickers = {}
+    try:
+        with open(path, encoding="utf-8") as fp:
+            tickers = json.load(fp).get("tickers", {})
+    except (OSError, ValueError):
+        pass
+    tickers.update(new_tickers)
     out = {"updated": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"),
-           "rsi_limit": RSI_LIMIT, "tickers": data}
+           "rsi_limit": RSI_LIMIT, "tickers": tickers}
     os.makedirs("docs", exist_ok=True)
-    with open("docs/data.json", "w", encoding="utf-8") as fp:
+    with open(path, "w", encoding="utf-8") as fp:
         json.dump(out, fp, ensure_ascii=False)
 
 
@@ -120,25 +146,69 @@ def send_telegram(text):
         print("텔레그램 전송 결과:", r.status)
 
 
+def fetch_fresh(expected):
+    """이번 주 주봉이 확인된 종목만 모아요. 확인될 때까지 여러 번 다시 조회해요."""
+    fresh, last_seen, errors = {}, {}, {}
+    pending = list(TICKERS)
+    for attempt in range(1, MAX_TRIES + 1):
+        for t in list(pending):
+            errors.pop(t, None)
+            try:
+                close = load_weekly(t, expected)
+                if close.index[-1].date() == expected:
+                    fresh[t] = close
+                    pending.remove(t)
+                else:
+                    last_seen[t] = close.index[-1].date()
+            except Exception as e:  # 일시적 오류일 수 있으니 계속 재시도
+                errors[t] = str(e)
+        if not pending:
+            break
+        if attempt < MAX_TRIES:
+            print(f"{attempt}차 조회: 아직 확인 안 됨 {pending}. {WAIT_SEC}초 후 다시 조회해요.")
+            time.sleep(WAIT_SEC)
+    return fresh, pending, last_seen, errors
+
+
 def main():
-    sections, data, errors = [], {}, []
+    expected = expected_week_start(datetime.now(timezone.utc))
+    expected_end = expected + timedelta(days=4)
+    fresh, pending, last_seen, errors = fetch_fresh(expected)
+
+    sections, data, problems = [], {}, []
     any_alert = False
     for ticker, cfg in TICKERS.items():
-        try:
-            alert, lines, rows = analyze(ticker, cfg, load_weekly(ticker))
-            any_alert = any_alert or alert
-            sections.append("\n".join(lines))
-            data[ticker] = rows
-        except Exception as e:  # 한 종목이 실패해도 나머지는 계속 진행
-            errors.append(f"❌ {ticker} 오류: {e}")
+        if ticker in fresh:
+            try:
+                alert, lines, rows = analyze(ticker, cfg, fresh[ticker])
+                any_alert = any_alert or alert
+                sections.append("\n".join(lines))
+                data[ticker] = rows
+            except Exception as e:
+                problems.append(ticker)
+                sections.append(f"❌ {ticker} 오류: {e}")
+        else:
+            problems.append(ticker)
+            if ticker in errors:
+                sections.append(f"❌ {ticker} 오류: {errors[ticker]}")
+            else:
+                seen = last_seen.get(ticker)
+                sections.append(
+                    f"⛔ [{ticker}] {expected_end} 주봉 마감 데이터가 아직 확인되지 않았어요.\n"
+                    f"  직전 주 데이터(최근 확인: {seen})로는 신호를 내지 않았어요.\n"
+                    f"  증권사 앱이나 TradingView에서 직접 확인해 주세요.")
 
-    head = "🔔 알림 있음" if any_alert else "✅ 정상 작동 중 (특이사항 없음)"
-    msg = head + "\n\n" + "\n\n".join(sections + errors)
+    if problems:
+        head = "⚠️ 일부 종목 확인 필요"
+        head += " (확인된 종목에 알림 있음)" if any_alert else " (확인된 종목은 특이사항 없음)"
+    else:
+        head = "🔔 알림 있음" if any_alert else "✅ 특이사항 없음"
+    msg = head + "\n\n" + "\n\n".join(sections)
     if data:
         save_data(data)
     print(msg)
     send_telegram(msg)
-    if errors:
+    if problems:
         sys.exit(1)  # Actions 화면에서도 실패로 보이게
 
 
