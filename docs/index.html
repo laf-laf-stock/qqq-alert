@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>주봉 이평선 점검</title>
+<meta name="theme-color" content="#0f1419" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#f6f7f9; --card:#ffffff; --ink:#14181f; --muted:#667085; --line:#e4e7ec;
+  --price:#14181f; --ma100:#c26a00; --ma200:#2563eb; --rsi:#7c3aed;
+  --up:#15803d; --down:#b91c1c; --warn:#a16207;
+  --up-bg:#e7f6ec; --down-bg:#fdeaea; --warn-bg:#fdf3d7; --neutral-bg:#eef0f3;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0f1419; --card:#171d25; --ink:#e8ecf1; --muted:#8b96a5; --line:#273140;
+    --price:#e8ecf1; --ma100:#f5a524; --ma200:#5b9dff; --rsi:#a78bfa;
+    --up:#4ade80; --down:#f87171; --warn:#fbbf24;
+    --up-bg:#12301f; --down-bg:#3a1a1a; --warn-bg:#3a2e10; --neutral-bg:#222b37;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font:15px/1.45 system-ui,-apple-system,"Segoe UI","Noto Sans KR","Malgun Gothic",sans-serif;
+  padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+main{max-width:720px; margin:0 auto; padding:16px}
+h1{font-size:19px; margin:4px 0 2px; letter-spacing:-.01em}
+.muted{color:var(--muted)}
+.small{font-size:12.5px}
+header{margin-bottom:12px}
+.banner{
+  background:var(--warn-bg); color:var(--warn); border:1px solid var(--warn);
+  border-radius:10px; padding:10px 12px; margin:0 0 12px; font-size:13.5px;
+}
+.banner.error{background:var(--down-bg); color:var(--down); border-color:var(--down)}
+nav#tabs{display:flex; gap:8px; margin-bottom:12px; overflow-x:auto}
+nav#tabs button{
+  flex:1 0 auto; min-width:72px; padding:9px 14px; border-radius:999px;
+  border:1px solid var(--line); background:var(--card); color:var(--muted);
+  font:inherit; font-weight:600; cursor:pointer;
+}
+nav#tabs button[aria-selected="true"]{background:var(--ink); color:var(--bg); border-color:var(--ink)}
+.card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px}
+.pricebox{display:flex; align-items:baseline; gap:10px; flex-wrap:wrap}
+.tk{font-weight:700; font-size:15px; color:var(--muted)}
+.px{font-size:30px; font-weight:700; letter-spacing:-.02em; font-variant-numeric:tabular-nums}
+.rows{margin-top:10px; display:grid; gap:0}
+.row{
+  display:grid; grid-template-columns:auto 1fr auto auto auto; gap:6px 8px; align-items:center;
+  padding:9px 0; border-top:1px solid var(--line);
+}
+.row .lbl{font-weight:600; white-space:nowrap}
+.row .val{color:var(--muted); font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap}
+.row .dist{font-weight:700; font-variant-numeric:tabular-nums; min-width:56px; text-align:right; white-space:nowrap}
+.row .badge{min-width:76px; text-align:center}
+.badge{
+  font-size:12px; font-weight:700; padding:3px 9px; border-radius:999px; white-space:nowrap;
+  background:var(--neutral-bg); color:var(--muted);
+}
+.badge.up{background:var(--up-bg); color:var(--up)}
+.badge.down{background:var(--down-bg); color:var(--down)}
+.badge.warn{background:var(--warn-bg); color:var(--warn)}
+.sw{width:18px; height:0; border-top:3px solid var(--ink)}
+.sw.ma100{border-color:var(--ma100); border-top-style:dashed}
+.sw.ma200{border-color:var(--ma200); border-top-style:dotted}
+.sw.rsi{border-color:var(--rsi)}
+.sw.price{border-color:var(--price)}
+.toolbar{display:flex; justify-content:space-between; gap:8px; margin-bottom:8px; flex-wrap:wrap}
+.seg{display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden}
+.seg button{
+  border:0; background:transparent; color:var(--muted); font:inherit; font-size:13px;
+  padding:6px 12px; cursor:pointer;
+}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--ink); color:var(--bg)}
+.tip{min-height:20px; font-size:12.5px; color:var(--muted); font-variant-numeric:tabular-nums; margin-bottom:4px}
+.tip b{color:var(--ink)}
+.chartbox{width:100%; touch-action:pan-y; user-select:none; -webkit-user-select:none}
+.chartbox svg{display:block; width:100%}
+.legend{display:flex; gap:14px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); margin:6px 0 10px}
+.legend span{display:inline-flex; align-items:center; gap:6px}
+.sub{font-size:12.5px; font-weight:600; color:var(--muted); margin:6px 0 2px}
+footer{font-size:12px; color:var(--muted); padding:4px 2px 24px}
+svg text{font-family:inherit; font-size:11px; fill:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>주봉 이평선 점검</h1>
+    <div id="meta" class="muted small">불러오는 중…</div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+  <nav id="tabs" role="tablist" aria-label="종목"></nav>
+
+  <section id="summary" class="card" aria-live="polite"></section>
+
+  <section class="card">
+    <div class="toolbar">
+      <div class="seg" id="ranges" role="group" aria-label="기간">
+        <button data-w="52" aria-pressed="false">1년</button>
+        <button data-w="104" aria-pressed="true">2년</button>
+        <button data-w="260" aria-pressed="false">5년</button>
+      </div>
+      <div class="seg" id="scale" role="group" aria-label="축">
+        <button data-s="lin" aria-pressed="true">선형</button>
+        <button data-s="log" aria-pressed="false">로그</button>
+      </div>
+    </div>
+    <div id="tip" class="tip"></div>
+    <div id="chart" class="chartbox"></div>
+    <div class="legend">
+      <span><i class="sw price"></i>주봉 종가</span>
+      <span><i class="sw ma100"></i>100주선</span>
+      <span><i class="sw ma200"></i>200주선</span>
+    </div>
+    <div class="sub">주봉 RSI(14) · 30 이하는 과매도 구간</div>
+    <div id="rsi" class="chartbox"></div>
+  </section>
+
+  <footer>
+    주봉 종가 기준 · 100주/200주 단순이동평균 · RSI는 14주 Wilder 방식이에요.
+    참고용 정보이며 투자 조언이 아니에요.
+  </footer>
+</main>
+
+<script>
+"use strict";
+const PREFERRED = ["SPY", "QQQ", "TQQQ", "SOXL"];
+const state = { data: null, ticker: null, weeks: 104, log: false, view: [] };
+const $ = (s) => document.querySelector(s);
+
+const num = (v, d = 2) =>
+  v == null ? "–" : v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const pct = (v) => (v >= 0 ? "+" : "") + v.toFixed(1) + "%";
+const usd = (v) => (v == null ? "–" : "$" + num(v));
+
+function weekEnd(dateStr) {            // 데이터의 날짜는 그 주 월요일 → 금요일로 표시
+  const d = new Date(dateStr + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + 4);
+  return d.toISOString().slice(0, 10);
+}
+
+/* ---------- 데이터 불러오기 (항상 최신 확인) ---------- */
+function sources() {
+  const list = ["data.json"];
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/);
+  const repo = location.pathname.split("/").filter(Boolean)[0];
+  if (m && repo && !repo.includes(".")) {
+    list.push(`https://raw.githubusercontent.com/${m[1]}/${repo}/main/docs/data.json`);
+  }
+  return list;
+}
+async function loadJSON(url) {
+  const r = await fetch(url + (url.includes("?") ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+async function loadData() {
+  const res = await Promise.allSettled(sources().map(loadJSON));
+  const ok = res.filter((r) => r.status === "fulfilled" && r.value && r.value.tickers && Object.keys(r.value.tickers).length)
+                .map((r) => r.value);
+  if (!ok.length) throw new Error("데이터 파일을 찾지 못했어요.");
+  ok.sort((a, b) => (b.updated || "").localeCompare(a.updated || ""));   // 더 최근에 갱신된 쪽 사용
+  return ok[0];
+}
+
+/* ---------- 화면: 요약 ---------- */
+function maStatus(dist, near) {
+  if (dist < 0) return { cls: "down", text: "선 아래" };
+  if (dist <= near) return { cls: "warn", text: "접근 중" };
+  return { cls: "up", text: "선 위" };
+}
+function renderSummary() {
+  const t = state.data.tickers[state.ticker];
+  const last = t.rows[t.rows.length - 1];
+  const near = t.near ?? 5;
+  const limit = state.data.rsi_limit ?? 30;
+
+  const maRow = (n, key) => {
+    const m = last[key];
+    if (m == null) return `<div class="row"><i class="sw ${key}"></i><span class="lbl">${n}주선</span><span class="val">–</span><span></span><span class="badge">데이터 부족</span></div>`;
+    const dist = (last.close / m - 1) * 100;
+    const s = maStatus(dist, near);
+    return `<div class="row"><i class="sw ${key}"></i><span class="lbl">${n}주선</span>
+      <span class="val">${usd(m)}</span>
+      <span class="dist" style="color:var(--${s.cls === "warn" ? "warn" : s.cls})">${pct(dist)}</span>
+      <span class="badge ${s.cls}">${s.text}</span></div>`;
+  };
+  let rsiBadge = `<span class="badge">보통</span>`;
+  if (last.rsi != null && last.rsi <= limit) rsiBadge = `<span class="badge warn">과매도 (≤${limit})</span>`;
+  const rsiRow = `<div class="row"><i class="sw rsi"></i><span class="lbl">RSI(14)</span>
+      <span class="val"></span><span class="dist">${last.rsi == null ? "–" : last.rsi.toFixed(1)}</span>${rsiBadge}</div>`;
+
+  $("#summary").innerHTML = `
+    <div class="pricebox"><span class="tk">${state.ticker}</span><span class="px">${usd(last.close)}</span></div>
+    <div class="muted small">기준일 ${t.asof || weekEnd(last.date)} (주봉 마감) · 이평선까지 거리는 현재가 기준 %, 접근 중은 ${near}% 이내</div>
+    <div class="rows">${maRow(100, "ma100")}${maRow(200, "ma200")}${rsiRow}</div>`;
+}
+
+/* ---------- 눈금 ---------- */
+function linTicks(min, max, count = 4) {
+  const raw = (max - min) / count, p = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / p;
+  const step = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p, out = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + 1e-9; v += step) out.push(v);
+  return out;
+}
+function logTicks(min, max) {
+  const out = [];
+  for (let e = Math.floor(Math.log10(min)); e <= Math.ceil(Math.log10(max)); e++)
+    for (const m of [1, 2, 5]) { const v = m * Math.pow(10, e); if (v >= min && v <= max) out.push(v); }
+  return out.length >= 3 ? out : linTicks(min, max);
+}
+const tickLabel = (v) => v.toLocaleString("en-US", { maximumFractionDigits: v < 10 ? 1 : 0 });
+
+/* ---------- 차트 ---------- */
+const PL = 6, PR = 46;
+function xScale(n, w) { return (i) => PL + (n <= 1 ? 0 : (i * (w - PL - PR)) / (n - 1)); }
+function runs(rows, key, X, Y) {
+  let d = "", open = false;
+  rows.forEach((r, i) => {
+    const v = r[key];
+    if (v == null) { open = false; return; }
+    d += (open ? "L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1);
+    open = true;
+  });
+  return d;
+}
+function xLabels(rows, X, h, pb) {
+  const n = rows.length, step = n <= 60 ? 2 : n <= 120 ? 4 : 12;
+  let out = "", lastKey = "";
+  rows.forEach((r, i) => {
+    const y = +r.date.slice(0, 4), m = +r.date.slice(5, 7);
+    const key = y + "-" + m;
+    if ((m - 1) % step === 0 && key !== lastKey && i > 0 && i < n - 2) {
+      lastKey = key;
+      const txt = step === 12 ? String(y) : String(y).slice(2) + "." + String(m).padStart(2, "0");
+      out += `<text x="${X(i).toFixed(1)}" y="${h - pb + 15}" text-anchor="middle">${txt}</text>`;
+    }
+  });
+  return out;
+}
+
+function renderPrice(rows) {
+  const el = $("#chart"), w = Math.max(el.clientWidth, 280), h = 250, pt = 8, pb = 22, n = rows.length;
+  const X = xScale(n, w), log = state.log;
+  const vals = [];
+  rows.forEach((r) => ["close", "ma100", "ma200"].forEach((k) => { if (r[k] != null) vals.push(r[k]); }));
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const f = log ? Math.log : (x) => x, g = log ? Math.exp : (x) => x;
+  const pad = (f(hi) - f(lo)) * 0.07 || 1;
+  const a = f(lo) - pad, b = f(hi) + pad;
+  const Y = (v) => pt + (1 - (f(v) - a) / (b - a)) * (h - pt - pb);
+  const ticks = log ? logTicks(g(a), g(b)) : linTicks(g(a), g(b));
+
+  const grid = ticks.map((v) =>
+    `<line x1="${PL}" x2="${w - PR}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="1"/>` +
+    `<text x="${w - PR + 6}" y="${(Y(v) + 4).toFixed(1)}">${tickLabel(v)}</text>`).join("");
+  const line = (key, color, extra = "") =>
+    `<path d="${runs(rows, key, X, Y)}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${extra}/>`;
+
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}" role="img" aria-label="${state.ticker} 주봉 종가와 100주, 200주 이동평균선">
+    ${grid}${xLabels(rows, X, h, pb)}
+    ${line("ma200", "var(--ma200)", 'stroke-dasharray="2 4"')}
+    ${line("ma100", "var(--ma100)", 'stroke-dasharray="7 4"')}
+    ${line("close", "var(--price)")}
+    <line id="cx1" y1="${pt}" y2="${h - pb}" stroke="var(--muted)" stroke-width="1" visibility="hidden"/>
+    <circle id="cd1" r="4" fill="var(--price)" stroke="var(--card)" stroke-width="2" visibility="hidden"/>
+  </svg>`;
+  return { X, Y, h, pb, pt };
+}
+
+function renderRsi(rows) {
+  const el = $("#rsi"), w = Math.max(el.clientWidth, 280), h = 110, pt = 6, pb = 6, n = rows.length;
+  const X = xScale(n, w), limit = state.data.rsi_limit ?? 30;
+  const Y = (v) => pt + (1 - v / 100) * (h - pt - pb);
+  const lvl = (v, dash) =>
+    `<line x1="${PL}" x2="${w - PR}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)" ${dash ? 'stroke-dasharray="4 4"' : ""}/>` +
+    `<text x="${w - PR + 6}" y="${Y(v) + 4}">${v}</text>`;
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}" role="img" aria-label="${state.ticker} 주봉 RSI">
+    <rect x="${PL}" y="${Y(limit)}" width="${w - PL - PR}" height="${Y(0) - Y(limit)}" fill="var(--warn-bg)" opacity=".7"/>
+    ${lvl(70, true)}${lvl(limit, true)}${lvl(50, false)}
+    <path d="${runs(rows, "rsi", X, Y)}" fill="none" stroke="var(--rsi)" stroke-width="2" stroke-linejoin="round"/>
+    <line id="cx2" y1="${pt}" y2="${h - pb}" stroke="var(--muted)" stroke-width="1" visibility="hidden"/>
+  </svg>`;
+  return { X };
+}
+
+/* ---------- 커서 ---------- */
+let geo = null;
+function setCursor(i) {
+  const rows = state.view, n = rows.length;
+  const idx = i == null ? n - 1 : i;
+  const r = rows[idx];
+  $("#tip").innerHTML =
+    `<b>${weekEnd(r.date)}</b> · 종가 <b>${usd(r.close)}</b> · 100주 ${usd(r.ma100)} · 200주 ${usd(r.ma200)} · RSI ${r.rsi == null ? "–" : r.rsi.toFixed(1)}`;
+  const vis = i == null ? "hidden" : "visible";
+  const cx1 = $("#cx1"), cx2 = $("#cx2"), cd1 = $("#cd1");
+  if (!geo || !cx1) return;
+  const x = geo.X(idx);
+  cx1.setAttribute("x1", x); cx1.setAttribute("x2", x); cx1.setAttribute("visibility", vis);
+  cx2.setAttribute("x1", x); cx2.setAttribute("x2", x); cx2.setAttribute("visibility", vis);
+  cd1.setAttribute("cx", x); cd1.setAttribute("cy", geo.Y(r.close)); cd1.setAttribute("visibility", vis);
+}
+function bindCursor(el) {
+  const move = (e) => {
+    const rect = el.getBoundingClientRect(), n = state.view.length;
+    const i = Math.round(((e.clientX - rect.left - PL) / (rect.width - PL - PR)) * (n - 1));
+    setCursor(Math.max(0, Math.min(n - 1, i)));
+  };
+  el.onpointermove = move; el.onpointerdown = move;
+  el.onpointerleave = () => setCursor(null);
+  el.onpointercancel = () => setCursor(null);
+}
+
+function renderCharts() {
+  const t = state.data.tickers[state.ticker];
+  state.view = t.rows.slice(-state.weeks);
+  const p = renderPrice(state.view);
+  renderRsi(state.view);
+  geo = p;
+  bindCursor($("#chart")); bindCursor($("#rsi"));
+  setCursor(null);
+}
+
+/* ---------- 경고 / 상단 정보 ---------- */
+function renderMeta() {
+  const d = state.data;
+  $("#meta").textContent = `데이터 갱신 ${d.updated || "알 수 없음"}`;
+  const t = d.tickers[state.ticker];
+  const asof = t.asof || weekEnd(t.rows[t.rows.length - 1].date);
+  const days = Math.floor((Date.now() - new Date(asof + "T00:00:00Z").getTime()) / 86400000);
+  const b = $("#banner");
+  if (days > 9) {
+    b.className = "banner"; b.hidden = false;
+    b.textContent = `⚠️ ${state.ticker} 데이터가 ${days}일 전(${asof}) 기준이에요. 최신 주봉이 아닐 수 있으니 텔레그램 알림이나 증권사 앱으로 확인해 주세요.`;
+  } else {
+    b.hidden = true;
+  }
+}
+
+function renderTabs() {
+  const keys = Object.keys(state.data.tickers);
+  const order = [...PREFERRED.filter((k) => keys.includes(k)), ...keys.filter((k) => !PREFERRED.includes(k))];
+  $("#tabs").innerHTML = order.map((k) =>
+    `<button role="tab" data-t="${k}" aria-selected="${k === state.ticker}">${k}</button>`).join("");
+  $("#tabs").querySelectorAll("button").forEach((btn) => btn.onclick = () => selectTicker(btn.dataset.t));
+}
+
+function selectTicker(t) {
+  state.ticker = t;
+  try { localStorage.setItem("ticker", t); } catch (e) {}
+  $("#tabs").querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.t === t)));
+  renderMeta(); renderSummary(); renderCharts();
+}
+
+/* ---------- 시작 ---------- */
+$("#ranges").onclick = (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.weeks = +b.dataset.w;
+  $("#ranges").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  renderCharts();
+};
+$("#scale").onclick = (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  state.log = b.dataset.s === "log";
+  $("#scale").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  renderCharts();
+};
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (state.data) renderCharts(); }, 150);
+});
+
+(async function init() {
+  try {
+    state.data = await loadData();
+    let saved = null;
+    try { saved = localStorage.getItem("ticker"); } catch (e) {}
+    const keys = Object.keys(state.data.tickers);
+    const first = PREFERRED.find((k) => keys.includes(k)) || keys[0];
+    state.ticker = keys.includes(saved) ? saved : first;
+    renderTabs();
+    selectTicker(state.ticker);
+  } catch (err) {
+    $("#meta").textContent = "";
+    const b = $("#banner");
+    b.className = "banner error"; b.hidden = false;
+    b.textContent = "데이터를 불러오지 못했어요. 잠시 후 새로고침해 주세요. (처음이라면 자동 점검이 한 번 실행된 뒤에 표시돼요.)";
+  }
+})();
+</script>
+</body>
+</html>
