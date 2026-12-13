@@ -30,7 +30,7 @@ MA_S, MA_L = 104, 208     # 이동평균 주 수 (2년, 4년). data.json의 d100
 
 # SOXL 매수·매도 규칙 (백테스트 2와 같은 정의)
 LAD_STEP = 0.10                                        # 매수: 사이클 시작가에서 -10%씩
-LAD_W = [10, 20, 30, 40, 100, 200, 400]                # 단계별 비율(합 800) = 예산 대비 %는 w/8 %
+LAD_W = [1, 2, 3, 4, 5, 6, 7]                          # 단계별 비율(합 28). 예산 대비 % = w/합
 SELL_RSI = (70, 75)                                    # 매도 1·2단계: RSI와 이격도 상위 조건 동시 충족
 SELL_Q = (80, 90)                                      # 이격도(208주선 대비) 분위수
 SELL_DD = -0.25                                        # 매도 3단계: 52주 고점 대비 -25%
@@ -155,14 +155,14 @@ def soxl_lines(close):
             lines.append(f"🟢 {MA_S}주선을 회복해 매수 사이클이 끝났어요. 매도 신호 단계가 초기화돼요.")
         elif kind == "BUY":
             trig = st["ref"] * (1 - LAD_STEP) ** v
-            lines.append(f"🔴 매수 {v}단계 도달 (종가 ${c:,.2f} ≤ ${trig:,.2f}): 다음 주 시가에 사이클 시작 때 현금의 {LAD_W[v - 1] / 8:.2f}% 매수")
+            lines.append(f"🔴 매수 {v}단계 도달 (종가 ${c:,.2f} ≤ ${trig:,.2f}): 다음 주 시가에 사이클 시작 때 현금의 {LAD_W[v - 1] / sum(LAD_W) * 100:.2f}% 매수")
         elif kind == "SELL":
             lines.append(f"🟠 매도 {v}단계 신호: 다음 주 시가에 현금화용 몫의 1/3 매도")
     if st["phase"] == "BUY":
         nxt = st["lvl"] + 1
         if nxt <= len(LAD_W):
             lines.append(f"· 매수 사이클 진행 중 (기준가 ${st['ref']:,.2f}, 현재 {st['lvl']}단계). "
-                         f"다음 {nxt}단계 ${st['ref'] * (1 - LAD_STEP) ** nxt:,.2f} ({LAD_W[nxt - 1] / 8:.2f}%)")
+                         f"다음 {nxt}단계 ${st['ref'] * (1 - LAD_STEP) ** nxt:,.2f} ({LAD_W[nxt - 1] / sum(LAD_W) * 100:.2f}%)")
         else:
             lines.append("· 매수 사이클 진행 중 (7단계 모두 소진)")
     else:
@@ -181,6 +181,8 @@ def analyze(ticker, cfg, close):
         raise RuntimeError(f"{MA_L}주선 계산에 필요한 데이터가 부족해요.")
     ma100 = close.rolling(MA_S).mean()      # 변수 이름은 예전 그대로 (data.json 키 호환)
     ma200 = close.rolling(MA_L).mean()
+    if ma100.iloc[-1] != ma100.iloc[-1] or ma200.iloc[-1] != ma200.iloc[-1]:
+        raise RuntimeError(f"이동평균을 계산하지 못했어요 (주봉 {len(close)}개, 최근 {close.index[-1].date()}). 데이터에 빈 값이 있는지 확인이 필요해요.")
     rsi = weekly_rsi(close)
 
     c, c_prev = float(close.iloc[-1]), float(close.iloc[-2])
