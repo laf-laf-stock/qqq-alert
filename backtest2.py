@@ -629,34 +629,41 @@ def send_telegram(text):
 
 
 # ----------------------------- 실행 -----------------------------
-def load_datasets(expected):
+def load_datasets(expected, preset="3x"):
+    P = PRESETS[preset]
+    lev = P["lev"]
+    nasdaq_t, semi_t = P["real"]                 # 첫 번째는 나스닥100 계열, 두 번째는 반도체 계열
+    ndx_n, sox_n = f"NDX 가상{lev:g}배", f"SOX 가상{lev:g}배"
     datasets, real, errors, notes = {}, {}, [], []
-    for t in ("TQQQ", "SOXL"):
+    for t in P["real"]:
         try:
             real[t] = fetch_weekly(t, expected)
             datasets[f"{t} 실제"] = real[t]
         except Exception as e:
             errors.append(f"{t}: {e}")
     rf = fetch_rf()
-    notes.append("가상 3배 조달금리: " + ("미국 3개월 국채금리(^IRX) 사용" if rf is not None
-                                        else f"금리 데이터를 받지 못해 연 {DEFAULT_RF:.0%} 고정 사용"))
+    notes.append(f"가상 {lev:g}배 조달금리: " + ("미국 3개월 국채금리(^IRX) 사용" if rf is not None
+                                              else f"금리 데이터를 받지 못해 연 {DEFAULT_RF:.0%} 고정 사용"))
     synth = {}
-    for name, sym, label in (("NDX 가상3배", "^NDX", "QQQ 기초지수(나스닥100)"),
-                             ("SOX 가상3배", "^SOX", "필라델피아 반도체지수(SOXX 기초지수 계열)")):
+    for name, sym, label in ((ndx_n, "^NDX", "QQQ 기초지수(나스닥100)"),
+                             (sox_n, "^SOX", "필라델피아 반도체지수")):
         try:
             under, note = fetch_daily(sym)
             if note:
                 notes.append(f"{sym}: {note}")
-            w = only_complete(to_weekly(make_leveraged(under, rf)), expected)
+            w = only_complete(to_weekly(make_leveraged(under, rf, lev=lev)), expected)
             if len(w) < MA_L + MIN_HISTORY + 40:
                 raise RuntimeError("기간이 부족해요.")
             synth[name] = w
             datasets[name] = w
-            notes.append(f"{name}: {label} 일봉 {under.index[0].date()} ~ {under.index[-1].date()}로 만든 3배")
+            notes.append(f"{name}: {label} 일봉 {under.index[0].date()} ~ {under.index[-1].date()}로 만든 {lev:g}배")
         except Exception as e:
             errors.append(f"{name}({sym}): {e}")
+    if preset == "2x":
+        notes.append("USD(ProShares Ultra Semiconductors)는 Dow Jones U.S. Semiconductors 지수의 2배를 추종해서, "
+                     "필라델피아 반도체지수(^SOX)로 만든 가상 2배와는 구성이 달라요. 위 상관·연수익률 표로 차이를 확인하세요.")
     checks = {}
-    for real_t, syn_n in (("TQQQ", "NDX 가상3배"), ("SOXL", "SOX 가상3배")):
+    for real_t, syn_n in ((nasdaq_t, ndx_n), (semi_t, sox_n)):
         if real_t in real and syn_n in synth:
             c = check_synth(real[real_t], synth[syn_n])
             if c:
@@ -664,27 +671,30 @@ def load_datasets(expected):
     return datasets, checks, notes, errors
 
 
-def main():
+def main(preset="3x"):
+    if preset not in PRESETS:
+        raise SystemExit(f"알 수 없는 프리셋: {preset} (3x 또는 2x)")
+    P = PRESETS[preset]
     expected = expected_week_start(datetime.now(timezone.utc))
-    datasets, checks, notes, errors = load_datasets(expected)
+    datasets, checks, notes, errors = load_datasets(expected, preset)
     if not datasets:
         send_telegram("❌ 백테스트2 실패: " + " / ".join(errors))
         sys.exit(1)
     R, BH, T, meta = run_all(datasets)
-    md = render(R, BH, T, meta, checks, notes, errors)
+    md = render(R, BH, T, meta, checks, notes, errors, lev=P["lev"], title=P["title"])
     os.makedirs("docs", exist_ok=True)
-    with open("docs/backtest2.md", "w", encoding="utf-8") as fp:
+    with open(f"docs/{P['file']}.md", "w", encoding="utf-8") as fp:
         fp.write(md)
-    R.round(5).to_csv("docs/backtest2_all.csv", index=False, encoding="utf-8")
+    R.round(5).to_csv(f"docs/{P['file']}_all.csv", index=False, encoding="utf-8")
     print(md)
-    send_telegram(telegram_summary(R, errors))
+    send_telegram(telegram_summary(R, errors, P["title"], P["file"]))
     if errors:
         sys.exit(1)
 
 
 if __name__ == "__main__":
     try:
-        main()
+        main(sys.argv[1] if len(sys.argv) > 1 else "3x")
     except SystemExit:
         raise
     except Exception as e:
