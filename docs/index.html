@@ -111,32 +111,28 @@ svg text{font-family:inherit; font-size:11px; fill:var(--muted)}
         <button data-w="104" aria-pressed="true">2년</button>
         <button data-w="260" aria-pressed="false">5년</button>
       </div>
-      <div class="seg" id="scale" role="group" aria-label="축">
-        <button data-s="lin" aria-pressed="true">선형</button>
-        <button data-s="log" aria-pressed="false">로그</button>
-      </div>
     </div>
+    <div class="sub">현재가의 이평선 대비 거리(%) · 0%가 이평선, 아래쪽은 이탈, 노란 띠는 접근 구간</div>
     <div id="tip" class="tip"></div>
     <div id="chart" class="chartbox"></div>
     <div class="legend">
-      <span><i class="sw price"></i>주봉 종가</span>
-      <span><i class="sw ma100"></i>100주선</span>
-      <span><i class="sw ma200"></i>200주선</span>
+      <span><i class="sw ma100"></i>104주선 대비</span>
+      <span><i class="sw ma200"></i>208주선 대비</span>
     </div>
     <div class="sub">주봉 RSI(14) · 30 이하는 과매도 구간</div>
     <div id="rsi" class="chartbox"></div>
   </section>
 
   <footer>
-    주봉 종가 기준 · 100주/200주 단순이동평균 · RSI는 14주 Wilder 방식이에요.
-    참고용 정보이며 투자 조언이 아니에요.
+    주봉 종가 기준 · 104주/208주 단순이동평균 · RSI는 14주 Wilder 방식이에요.
+    개인 참고용으로 직접 계산한 지표이며, 시세 원본은 제공하지 않아요. 투자 조언이 아니에요.
   </footer>
 </main>
 
 <script>
 "use strict";
 const PREFERRED = ["SPY", "QQQ", "TQQQ", "SOXL"];
-const state = { data: null, ticker: null, weeks: 104, log: false, view: [] };
+const state = { data: null, ticker: null, weeks: 104, view: [] };
 const $ = (s) => document.querySelector(s);
 
 const num = (v, d = 2) =>
@@ -187,12 +183,11 @@ function renderSummary() {
   const limit = state.data.rsi_limit ?? 30;
 
   const maRow = (n, key) => {
-    const m = last[key];
-    if (m == null) return `<div class="row"><i class="sw ${key}"></i><span class="lbl">${n}주선</span><span class="val">–</span><span></span><span class="badge">데이터 부족</span></div>`;
-    const dist = (last.close / m - 1) * 100;
+    const dist = last[key];
+    if (dist == null) return `<div class="row"><i class="sw ma${n}"></i><span class="lbl">${n}주선</span><span class="val"></span><span class="dist">–</span><span class="badge">데이터 부족</span></div>`;
     const s = maStatus(dist, near);
-    return `<div class="row"><i class="sw ${key}"></i><span class="lbl">${n}주선</span>
-      <span class="val">${usd(m)}</span>
+    return `<div class="row"><i class="sw ma${n}"></i><span class="lbl">${n}주선</span>
+      <span class="val"></span>
       <span class="dist" style="color:var(--${s.cls === "warn" ? "warn" : s.cls})">${pct(dist)}</span>
       <span class="badge ${s.cls}">${s.text}</span></div>`;
   };
@@ -202,9 +197,9 @@ function renderSummary() {
       <span class="val"></span><span class="dist">${last.rsi == null ? "–" : last.rsi.toFixed(1)}</span>${rsiBadge}</div>`;
 
   $("#summary").innerHTML = `
-    <div class="pricebox"><span class="tk">${state.ticker}</span><span class="px">${usd(last.close)}</span></div>
-    <div class="muted small">기준일 ${t.asof || weekEnd(last.date)} (주봉 마감) · 이평선까지 거리는 현재가 기준 %, 접근 중은 ${near}% 이내</div>
-    <div class="rows">${maRow(100, "ma100")}${maRow(200, "ma200")}${rsiRow}</div>`;
+    <div class="pricebox"><span class="px">${state.ticker}</span><span class="tk">${t.asof || weekEnd(last.date)} 주봉 마감</span></div>
+    <div class="muted small">현재가가 이평선보다 몇 % 위(+) 또는 아래(−)에 있는지 · 접근 중은 ${near}% 이내</div>
+    <div class="rows">${maRow(104, "d100")}${maRow(208, "d200")}${rsiRow}</div>`;
 }
 
 /* ---------- 눈금 ---------- */
@@ -241,7 +236,7 @@ function xLabels(rows, X, h, pb) {
   rows.forEach((r, i) => {
     const y = +r.date.slice(0, 4), m = +r.date.slice(5, 7);
     const key = y + "-" + m;
-    if ((m - 1) % step === 0 && key !== lastKey && i > 0 && i < n - 2) {
+    if ((m - 1) % step === 0 && key !== lastKey && i > 0 && i < n - 2 && X(i) > PL + 18) {
       lastKey = key;
       const txt = step === 12 ? String(y) : String(y).slice(2) + "." + String(m).padStart(2, "0");
       out += `<text x="${X(i).toFixed(1)}" y="${h - pb + 15}" text-anchor="middle">${txt}</text>`;
@@ -250,31 +245,35 @@ function xLabels(rows, X, h, pb) {
   return out;
 }
 
-function renderPrice(rows) {
+function renderDist(rows) {
   const el = $("#chart"), w = Math.max(el.clientWidth, 280), h = 250, pt = 8, pb = 22, n = rows.length;
-  const X = xScale(n, w), log = state.log;
-  const vals = [];
-  rows.forEach((r) => ["close", "ma100", "ma200"].forEach((k) => { if (r[k] != null) vals.push(r[k]); }));
+  const X = xScale(n, w), near = state.data.tickers[state.ticker].near ?? 5;
+  const vals = [0, near];
+  rows.forEach((r) => ["d100", "d200"].forEach((k) => { if (r[k] != null) vals.push(r[k]); }));
   const lo = Math.min(...vals), hi = Math.max(...vals);
-  const f = log ? Math.log : (x) => x, g = log ? Math.exp : (x) => x;
-  const pad = (f(hi) - f(lo)) * 0.07 || 1;
-  const a = f(lo) - pad, b = f(hi) + pad;
-  const Y = (v) => pt + (1 - (f(v) - a) / (b - a)) * (h - pt - pb);
-  const ticks = log ? logTicks(g(a), g(b)) : linTicks(g(a), g(b));
+  const pad = (hi - lo) * 0.08 || 1;
+  const a = lo - pad, b = hi + pad;
+  const Y = (v) => pt + (1 - (v - a) / (b - a)) * (h - pt - pb);
+  const ticks = linTicks(a, b);
 
-  const grid = ticks.map((v) =>
+  const grid = ticks.filter((v) => Math.abs(v) > 1e-9).map((v) =>
     `<line x1="${PL}" x2="${w - PR}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--line)" stroke-width="1"/>` +
-    `<text x="${w - PR + 6}" y="${(Y(v) + 4).toFixed(1)}">${tickLabel(v)}</text>`).join("");
+    `<text x="${w - PR + 6}" y="${(Y(v) + 4).toFixed(1)}">${tickLabel(v)}%</text>`).join("");
   const line = (key, color, extra = "") =>
     `<path d="${runs(rows, key, X, Y)}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${extra}/>`;
 
-  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}" role="img" aria-label="${state.ticker} 주봉 종가와 100주, 200주 이동평균선">
-    ${grid}${xLabels(rows, X, h, pb)}
-    ${line("ma200", "var(--ma200)", 'stroke-dasharray="2 4"')}
-    ${line("ma100", "var(--ma100)", 'stroke-dasharray="7 4"')}
-    ${line("close", "var(--price)")}
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" height="${h}" role="img" aria-label="${state.ticker} 현재가의 104주선, 208주선 대비 거리(%)">
+    <rect x="${PL}" y="${Y(0).toFixed(1)}" width="${w - PL - PR}" height="${(h - pb - Y(0)).toFixed(1)}" fill="var(--down-bg)" opacity=".6"/>
+    <rect x="${PL}" y="${Y(near).toFixed(1)}" width="${w - PL - PR}" height="${(Y(0) - Y(near)).toFixed(1)}" fill="var(--warn-bg)" opacity=".9"/>
+    ${grid}
+    <line x1="${PL}" x2="${w - PR}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--ink)" stroke-width="1.5" opacity=".7"/>
+    <text x="${w - PR + 6}" y="${(Y(0) + 4).toFixed(1)}" style="fill:var(--ink)">0%</text>
+    ${xLabels(rows, X, h, pb)}
+    ${line("d200", "var(--ma200)", 'stroke-dasharray="2 4"')}
+    ${line("d100", "var(--ma100)", 'stroke-dasharray="7 4"')}
     <line id="cx1" y1="${pt}" y2="${h - pb}" stroke="var(--muted)" stroke-width="1" visibility="hidden"/>
-    <circle id="cd1" r="4" fill="var(--price)" stroke="var(--card)" stroke-width="2" visibility="hidden"/>
+    <circle id="cd1" r="4" fill="var(--ma100)" stroke="var(--card)" stroke-width="2" visibility="hidden"/>
+    <circle id="cd2" r="4" fill="var(--ma200)" stroke="var(--card)" stroke-width="2" visibility="hidden"/>
   </svg>`;
   return { X, Y, h, pb, pt };
 }
@@ -301,15 +300,20 @@ function setCursor(i) {
   const rows = state.view, n = rows.length;
   const idx = i == null ? n - 1 : i;
   const r = rows[idx];
+  const fp = (v) => (v == null ? "–" : pct(v));
   $("#tip").innerHTML =
-    `<b>${weekEnd(r.date)}</b> · 종가 <b>${usd(r.close)}</b> · 100주 ${usd(r.ma100)} · 200주 ${usd(r.ma200)} · RSI ${r.rsi == null ? "–" : r.rsi.toFixed(1)}`;
+    `<b>${weekEnd(r.date)}</b> · 104주선 대비 <b>${fp(r.d100)}</b> · 208주선 대비 <b>${fp(r.d200)}</b> · RSI ${r.rsi == null ? "–" : r.rsi.toFixed(1)}`;
   const vis = i == null ? "hidden" : "visible";
-  const cx1 = $("#cx1"), cx2 = $("#cx2"), cd1 = $("#cd1");
+  const cx1 = $("#cx1"), cx2 = $("#cx2"), cd1 = $("#cd1"), cd2 = $("#cd2");
   if (!geo || !cx1) return;
   const x = geo.X(idx);
   cx1.setAttribute("x1", x); cx1.setAttribute("x2", x); cx1.setAttribute("visibility", vis);
   cx2.setAttribute("x1", x); cx2.setAttribute("x2", x); cx2.setAttribute("visibility", vis);
-  cd1.setAttribute("cx", x); cd1.setAttribute("cy", geo.Y(r.close)); cd1.setAttribute("visibility", vis);
+  [[cd1, r.d100], [cd2, r.d200]].forEach(([c, v]) => {
+    c.setAttribute("cx", x);
+    if (v != null) c.setAttribute("cy", geo.Y(v));
+    c.setAttribute("visibility", vis === "visible" && v != null ? "visible" : "hidden");
+  });
 }
 function bindCursor(el) {
   const move = (e) => {
@@ -325,7 +329,7 @@ function bindCursor(el) {
 function renderCharts() {
   const t = state.data.tickers[state.ticker];
   state.view = t.rows.slice(-state.weeks);
-  const p = renderPrice(state.view);
+  const p = renderDist(state.view);
   renderRsi(state.view);
   geo = p;
   bindCursor($("#chart")); bindCursor($("#rsi"));
@@ -368,12 +372,6 @@ $("#ranges").onclick = (e) => {
   const b = e.target.closest("button"); if (!b) return;
   state.weeks = +b.dataset.w;
   $("#ranges").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
-  renderCharts();
-};
-$("#scale").onclick = (e) => {
-  const b = e.target.closest("button"); if (!b) return;
-  state.log = b.dataset.s === "log";
-  $("#scale").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
   renderCharts();
 };
 let resizeTimer;
