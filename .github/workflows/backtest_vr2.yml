@@ -1,0 +1,43 @@
+name: Backtest VR2
+
+on:
+  workflow_dispatch:
+    inputs:
+      preset:
+        description: "3x = TQQQ/SOXL, 2x = QLD/USD"
+        type: choice
+        default: "3x"
+        options:
+          - "3x"
+          - "2x"
+
+permissions:
+  contents: write
+
+jobs:
+  backtest-vr2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run VR2 backtest
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python backtest_vr2.py ${{ inputs.preset }}
+
+      - name: Save results
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add docs/backtest_vr2_*.md docs/backtest_vr2_*_all.csv
+          git diff --cached --quiet || git commit -m "update VR2 backtest results"
+          git push
