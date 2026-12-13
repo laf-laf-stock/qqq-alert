@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>VR 계산기</title>
+<meta name="theme-color" content="#0f1419" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<link rel="manifest" href="vr.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#f6f7f9; --card:#fff; --ink:#14181f; --muted:#667085; --line:#e4e7ec;
+  --up:#15803d; --down:#b91c1c; --warn:#a16207; --accent:#2563eb;
+  --up-bg:#e7f6ec; --down-bg:#fdeaea; --warn-bg:#fdf3d7; --neutral-bg:#eef0f3;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0f1419; --card:#171d25; --ink:#e8ecf1; --muted:#8b96a5; --line:#273140;
+    --up:#4ade80; --down:#f87171; --warn:#fbbf24; --accent:#5b9dff;
+    --up-bg:#12301f; --down-bg:#3a1a1a; --warn-bg:#3a2e10; --neutral-bg:#222b37;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.45 system-ui,-apple-system,"Segoe UI","Noto Sans KR","Malgun Gothic",sans-serif;
+  padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{max-width:720px;margin:0 auto;padding:16px}
+h1{font-size:19px;margin:4px 0 2px}
+h2{font-size:15px;margin:0 0 8px}
+.muted{color:var(--muted)} .small{font-size:12.5px}
+.banner{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn);border-radius:10px;padding:10px 12px;margin:0 0 12px;font-size:13.5px}
+.banner.err{background:var(--down-bg);color:var(--down);border-color:var(--down)}
+nav{display:flex;gap:8px;margin:10px 0 12px}
+nav button{flex:1;padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--muted);font:inherit;font-weight:600;cursor:pointer}
+nav button[aria-selected="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.kv .k{font-size:12.5px;color:var(--muted)} .kv .v{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+label{display:block;font-size:12.5px;color:var(--muted);margin:0 0 3px}
+input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit;font-size:16px}
+.f{margin-bottom:10px}
+button.btn{padding:10px 14px;border-radius:10px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);font:inherit;font-weight:600;cursor:pointer}
+button.btn.sec{background:transparent;color:var(--ink);border-color:var(--line)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13.5px}
+th,td{padding:6px 4px;text-align:right;border-top:1px solid var(--line)}
+th{font-weight:600;color:var(--muted);font-size:12px;border-top:0}
+th:first-child,td:first-child{text-align:left}
+tr.hit td{background:var(--up-bg);font-weight:600}
+tr.hit.sell td{background:var(--down-bg)}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12.5px;font-weight:700}
+.b-in{background:var(--neutral-bg)} .b-low{background:var(--up-bg);color:var(--up)} .b-high{background:var(--down-bg);color:var(--down)}
+.scroll{overflow-x:auto}
+textarea{width:100%;min-height:90px;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:12px/1.4 ui-monospace,monospace}
+details summary{cursor:pointer;font-weight:600}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>VR 계산기</h1>
+    <div class="muted small">구글시트(VR1기·VR5기)와 같은 식으로 계산해요. 입력한 값은 이 폰(브라우저)에만 저장돼요.</div>
+  </header>
+  <div class="banner">처음 며칠은 구글시트와 나란히 쓰면서 숫자가 같은지 확인하세요. 투자 조언이 아니에요.</div>
+  <nav id="tabs" role="tablist"></nav>
+  <div id="view"></div>
+  <p class="muted small">주문은 증권사 앱에서 직접 넣어요. 이 페이지는 계산만 해요.</p>
+</main>
+
+<script>
+/*LOGIC*/
+const r2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
+
+function daysToYMD(s){ const [y,m,d]=s.split('-').map(Number); return {y,m,d}; }
+function fullMonths(from, to){
+  const a=daysToYMD(from), b=daysToYMD(to);
+  let m=(b.y-a.y)*12+(b.m-a.m); if(b.d<a.d) m--; return Math.max(0,m);
+}
+// G: 기준일의 G0에서 6개월마다 1씩 올라가고 gMax에서 멈춰요.
+function gFor(acc, date){
+  const inc=Math.floor(fullMonths(acc.gDate, date)/6);
+  return Math.min(acc.gMax, acc.G0+inc);
+}
+// 시트 G열: ROUND(V + Pool/G + (평가금-V)/(2*SQRT(G)), 2) + 적립(인출은 음수)
+function nextV(prev, G, deposit){
+  return r2(prev.V + prev.pool/G + (prev.F-prev.V)/(2*Math.sqrt(G))) + deposit;
+}
+function cyclePlan(acc, date){
+  const prev=acc.rows[acc.rows.length-1];
+  const G=gFor(acc, date);
+  const V=r2(nextV(prev,G,acc.deposit));
+  const K=r2(prev.pool+acc.deposit);                 // 이번 주기 시작 Pool
+  const lo=r2(V*(1-acc.band)), hi=r2(V*(1+acc.band));
+  const N=prev.shares;
+  const buys=[], sells=[];
+  if(N>0){
+    let pool=K, n=N; const floor=K*(1-acc.limit);
+    for(let i=0;i<400;i++){
+      const p=r2(lo/n);
+      const after=r2(pool-p*acc.step);
+      if(after<floor-1e-9) break;
+      buys.push({price:p, shares:acc.step, pool:after});
+      pool=after; n+=acc.step;
+    }
+    pool=K; n=N;
+    while(n-acc.step>=0 && sells.length<400){
+      const p=r2(hi/n);
+      pool=r2(pool+p*acc.step);
+      sells.push({price:p, shares:acc.step, pool});
+      n-=acc.step;
+    }
+  }
+  return {G,V,K,lo,hi,N,buys,sells,prev};
+}
+/*END*/
+
+const KEY='vr-calc-v1';
+const DEFAULTS={
+  hold:{label:'거치식', G0:17, gMax:40, step:4, limit:25, deposit:0},
+  draw:{label:'인출식', G0:40, gMax:50, step:2, limit:10, deposit:-75}
+};
+let state=load(); let tab='hold';
+
+function load(){
+  try{ const s=JSON.parse(localStorage.getItem(KEY)); if(s&&s.hold&&s.draw) return s; }catch(e){}
+  return {hold:null, draw:null};
+}
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){} }
+const $=s=>document.querySelector(s);
+const today=()=>{const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+const fmt=(x,d=2)=>Number(x).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const fmt0=x=>Number(x).toLocaleString('en-US',{maximumFractionDigits:0});
+const num=id=>{const v=parseFloat(document.getElementById(id).value); return isNaN(v)?null:v;};
+
+function renderTabs(){
+  $('#tabs').innerHTML=['hold','draw'].map(k=>`<button role="tab" aria-selected="${tab===k}" data-k="${k}">${DEFAULTS[k].label}</button>`).join('');
+  $('#tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.k;render();});
+}
+
+function render(){
+  renderTabs();
+  const acc=state[tab];
+  $('#view').innerHTML = acc ? viewAccount(acc) : viewSetup();
+  if(acc) bindAccount(acc); else bindSetup();
+}
+
+function viewSetup(){
+  const D=DEFAULTS[tab];
+  return `<div class="card"><h2>${D.label} 처음 설정</h2>
+  <p class="muted small">시작 시점의 계좌 상태를 한 번만 입력해요. 시트의 첫 줄(주차 0)에 해당해요.</p>
+  <div class="grid">
+   <div class="f"><label>날짜</label><input id="s_date" type="date" value="${today()}"></div>
+   <div class="f"><label>TQQQ 종가($)</label><input id="s_price" type="number" step="any" inputmode="decimal"></div>
+   <div class="f"><label>보유 수량(주)</label><input id="s_shares" type="number" step="1" inputmode="numeric"></div>
+   <div class="f"><label>현금 Pool($)</label><input id="s_pool" type="number" step="any" inputmode="decimal"></div>
+   <div class="f"><label>시작 V($) · 비우면 평가금</label><input id="s_v" type="number" step="any" inputmode="decimal"></div>
+  </div>
+  <details><summary>규칙 값 (시트와 같게 기본 입력)</summary><div class="grid" style="margin-top:8px">
+   <div class="f"><label>현재 G</label><input id="s_g0" type="number" value="${D.G0}"></div>
+   <div class="f"><label>G 기준일 (이 날의 G)</label><input id="s_gdate" type="date" value="${today()}"></div>
+   <div class="f"><label>G 최대</label><input id="s_gmax" type="number" value="${D.gMax}"></div>
+   <div class="f"><label>매매 단위(주)</label><input id="s_step" type="number" value="${D.step}"></div>
+   <div class="f"><label>매수 한도(Pool의 %)</label><input id="s_limit" type="number" value="${D.limit}"></div>
+   <div class="f"><label>밴드(±%)</label><input id="s_band" type="number" value="15"></div>
+   <div class="f"><label>주기마다 적립(+)/인출(−) $</label><input id="s_dep" type="number" step="any" value="${D.deposit}"></div>
+  </div></details>
+  <div class="btns"><button class="btn" id="s_ok">시작하기</button></div>
+  <div id="s_err" class="banner err hidden" style="margin-top:10px"></div></div>
+  ${backupCard()}`;
+}
+function bindSetup(){
+  $('#s_ok').onclick=()=>{
+    const date=$('#s_date').value, price=num('s_price'), shares=num('s_shares'), pool=num('s_pool');
+    const bad=m=>{const e=$('#s_err'); e.textContent=m; e.classList.remove('hidden');};
+    if(!date||price===null||shares===null||pool===null||price<=0||shares<0||pool<0) return bad('날짜, 종가, 수량, 현금을 모두 입력해 주세요.');
+    const F=r2(price*shares); const V=num('s_v')??F;
+    const D=DEFAULTS[tab];
+    state[tab]={G0:num('s_g0')??D.G0, gDate:$('#s_gdate').value||today(), gMax:num('s_gmax')??D.gMax,
+      step:num('s_step')??D.step, limit:(num('s_limit')??D.limit)/100, band:(num('s_band')??15)/100, deposit:num('s_dep')??D.deposit,
+      rows:[{date, price, shares, pool:r2(pool), F, V:r2(V), G:num('s_g0')??D.G0, K:r2(pool)}]};
+    save(); render();
+  };
+  bindBackup();
+}
+
+function viewAccount(acc){
+  const date=today(), P=cyclePlan(acc,date), last=P.prev;
+  const nextDue=new Date(last.date+'T00:00:00'); nextDue.setDate(nextDue.getDate()+14);
+  const poolWarn = P.K<0 ? `<div class="banner err">이번 주기 시작 Pool이 음수예요(${fmt(P.K)}). 인출액이나 입력 값을 확인하세요.</div>`:'';
+  const buyRows=P.buys.map((b,i)=>`<tr data-p="${b.price}" data-t="buy"><td>${i+1}</td><td>${fmt(b.price)}</td><td>${b.shares}</td><td>${fmt(b.pool)}</td></tr>`).join('');
+  const sellRows=P.sells.slice(0,12).map((b,i)=>`<tr data-p="${b.price}" data-t="sell"><td>${i+1}</td><td>${fmt(b.price)}</td><td>${b.shares}</td><td>${fmt(b.pool)}</td></tr>`).join('');
+  const hist=acc.rows.slice().reverse().map(r=>`<tr><td>${r.date.slice(2)}</td><td>${r.G}</td><td>${fmt0(r.V)}</td><td>${fmt0(r.F)}</td><td>${fmt0(r.pool)}</td><td>${fmt0(r.F+r.pool)}</td></tr>`).join('');
+  return `${poolWarn}
+  <div class="card"><h2>이번 주기 (${date} 기준)</h2>
+   <div class="grid">
+    <div class="kv"><div class="k">V</div><div class="v">$${fmt(P.V)}</div></div>
+    <div class="kv"><div class="k">G</div><div class="v">${P.G}</div></div>
+    <div class="kv"><div class="k">밴드 하단 (−${acc.band*100}%)</div><div class="v">$${fmt(P.lo)}</div></div>
+    <div class="kv"><div class="k">밴드 상단 (+${acc.band*100}%)</div><div class="v">$${fmt(P.hi)}</div></div>
+    <div class="kv"><div class="k">시작 Pool</div><div class="v">$${fmt(P.K)}</div></div>
+    <div class="kv"><div class="k">보유 수량</div><div class="v">${fmt0(P.N)}주</div></div>
+   </div>
+   <p class="muted small" style="margin:10px 0 0">마지막 기록 ${last.date} · 다음 기록 예정 ${nextDue.toISOString().slice(0,10)} 무렵. G는 ${acc.gDate} 기준 ${acc.G0}에서 6개월마다 +1, 최대 ${acc.gMax}.</p>
+  </div>
+
+  <div class="card"><h2>현재가로 확인</h2>
+   <div class="f"><label>TQQQ 현재가($)</label><input id="cur" type="number" step="any" inputmode="decimal"></div>
+   <div id="curOut" class="muted small">현재가를 넣으면 평가금과 밴드 위치, 체결 대상 줄이 표시돼요.</div>
+  </div>
+
+  <div class="card"><h2>매수 주문표</h2>
+   <p class="muted small" style="margin:0 0 6px">이 가격에 ${acc.step}주씩 지정가 매수. Pool이 ${acc.limit*100}%까지만 쓰이는 줄만 보여요.</p>
+   <div class="scroll"><table><thead><tr><th>#</th><th>가격</th><th>주</th><th>남는 Pool</th></tr></thead><tbody>${buyRows||'<tr><td colspan="4" class="muted">표시할 줄이 없어요.</td></tr>'}</tbody></table></div>
+  </div>
+  <div class="card"><h2>매도 주문표</h2>
+   <p class="muted small" style="margin:0 0 6px">이 가격에 ${acc.step}주씩 지정가 매도. 앞 12줄만 보여요.</p>
+   <div class="scroll"><table><thead><tr><th>#</th><th>가격</th><th>주</th><th>늘어난 Pool</th></tr></thead><tbody>${sellRows||'<tr><td colspan="4" class="muted">표시할 줄이 없어요.</td></tr>'}</tbody></table></div>
+  </div>
+
+  <div class="card"><h2>이번 주기 결과 기록</h2>
+   <p class="muted small" style="margin:0 0 8px">주기가 끝나면 종가와 거래 후 수량·현금을 넣어요. 시트의 한 줄에 해당해요. V는 위 값(${fmt(P.V)})으로 저장돼요.</p>
+   <div class="grid">
+    <div class="f"><label>날짜</label><input id="r_date" type="date" value="${date}"></div>
+    <div class="f"><label>TQQQ 종가($)</label><input id="r_price" type="number" step="any" inputmode="decimal"></div>
+    <div class="f"><label>거래 후 수량(주)</label><input id="r_shares" type="number" step="1" inputmode="numeric" value="${P.N}"></div>
+    <div class="f"><label>거래 후 현금 Pool($)</label><input id="r_pool" type="number" step="any" inputmode="decimal"></div>
+   </div>
+   <div class="btns"><button class="btn" id="r_ok">기록하기</button></div>
+   <div id="r_err" class="banner err hidden" style="margin-top:10px"></div>
+  </div>
+
+  <div class="card"><h2>기록</h2>
+   <div class="scroll"><table><thead><tr><th>날짜</th><th>G</th><th>V</th><th>평가금</th><th>Pool</th><th>총액</th></tr></thead><tbody>${hist}</tbody></table></div>
+   <div class="btns"><button class="btn sec" id="undo">마지막 기록 취소</button></div>
+  </div>
+
+  <div class="card"><details><summary>규칙 값 수정</summary><div class="grid" style="margin-top:8px">
+   <div class="f"><label>G (기준일의 값)</label><input id="e_g0" type="number" value="${acc.G0}"></div>
+   <div class="f"><label>G 기준일</label><input id="e_gdate" type="date" value="${acc.gDate}"></div>
+   <div class="f"><label>G 최대</label><input id="e_gmax" type="number" value="${acc.gMax}"></div>
+   <div class="f"><label>매매 단위(주)</label><input id="e_step" type="number" value="${acc.step}"></div>
+   <div class="f"><label>매수 한도(%)</label><input id="e_limit" type="number" value="${acc.limit*100}"></div>
+   <div class="f"><label>밴드(±%)</label><input id="e_band" type="number" value="${acc.band*100}"></div>
+   <div class="f"><label>적립(+)/인출(−) $</label><input id="e_dep" type="number" step="any" value="${acc.deposit}"></div>
+  </div><div class="btns"><button class="btn sec" id="e_ok">저장</button><button class="btn sec" id="reset">이 계좌 처음부터 다시</button></div></details></div>
+  ${backupCard()}`;
+}
+
+function bindAccount(acc){
+  const P=cyclePlan(acc,today());
+  $('#cur').oninput=()=>{
+    const p=num('cur'); const out=$('#curOut');
+    document.querySelectorAll('tr[data-p]').forEach(tr=>{
+      const pr=parseFloat(tr.dataset.p);
+      const hit = p!==null && (tr.dataset.t==='buy' ? p<=pr : p>=pr);
+      tr.className = hit ? 'hit'+(tr.dataset.t==='sell'?' sell':'') : '';
+    });
+    if(p===null||p<=0){ out.textContent='현재가를 넣으면 평가금과 밴드 위치, 체결 대상 줄이 표시돼요.'; return; }
+    const ev=P.N*p;
+    const st= ev<P.lo ? ['<span class="badge b-low">밴드 아래 · 매수 구간</span>'] : ev>P.hi ? ['<span class="badge b-high">밴드 위 · 매도 구간</span>'] : ['<span class="badge b-in">밴드 안 · 거래 없음</span>'];
+    out.innerHTML=`평가금 $${fmt(ev)} ${st[0]}<br>하단 대비 ${((ev/P.lo-1)*100).toFixed(1)}% · 상단 대비 ${((ev/P.hi-1)*100).toFixed(1)}%`;
+  };
+  $('#r_ok').onclick=()=>{
+    const date=$('#r_date').value, price=num('r_price'), shares=num('r_shares'), pool=num('r_pool');
+    const e=$('#r_err'); const bad=m=>{e.textContent=m;e.classList.remove('hidden');};
+    if(!date||price===null||shares===null||pool===null||price<=0||shares<0) return bad('날짜, 종가, 수량, 현금을 모두 입력해 주세요.');
+    if(date<=P.prev.date) return bad('날짜가 마지막 기록보다 늦어야 해요.');
+    const Pd=cyclePlan(acc,date);
+    acc.rows.push({date, price, shares, pool:r2(pool), F:r2(price*shares), V:Pd.V, G:Pd.G, K:Pd.K});
+    save(); render();
+  };
+  $('#undo').onclick=()=>{ if(acc.rows.length>1 && confirm('마지막 기록을 지울까요?')){acc.rows.pop(); save(); render();} };
+  $('#e_ok').onclick=()=>{
+    acc.G0=num('e_g0')??acc.G0; acc.gDate=$('#e_gdate').value||acc.gDate; acc.gMax=num('e_gmax')??acc.gMax;
+    acc.step=num('e_step')??acc.step; acc.limit=(num('e_limit')??acc.limit*100)/100; acc.band=(num('e_band')??acc.band*100)/100;
+    acc.deposit=num('e_dep')??acc.deposit; save(); render();
+  };
+  $('#reset').onclick=()=>{ if(confirm('이 계좌의 기록을 모두 지우고 처음부터 다시 설정할까요?')){state[tab]=null; save(); render();} };
+  bindBackup();
+}
+
+function backupCard(){
+  return `<div class="card"><details><summary>백업 / 복원</summary>
+   <p class="muted small">폰을 바꾸거나 브라우저 데이터를 지우면 기록이 사라져요. 아래 글자를 메모장이나 텔레그램 '나에게 보내기'에 저장해 두세요.</p>
+   <textarea id="bk"></textarea>
+   <div class="btns"><button class="btn sec" id="bk_show">백업 글자 보기</button><button class="btn sec" id="bk_load">이 글자로 복원</button></div>
+   <div id="bk_msg" class="muted small" style="margin-top:6px"></div></details></div>`;
+}
+function bindBackup(){
+  $('#bk_show').onclick=()=>{ $('#bk').value=JSON.stringify(state); $('#bk_msg').textContent='위 글자를 전부 복사해서 보관하세요.'; };
+  $('#bk_load').onclick=()=>{
+    try{ const s=JSON.parse($('#bk').value); if(!(s&&'hold' in s&&'draw' in s)) throw 0;
+      if(confirm('현재 데이터를 이 백업으로 바꿀까요?')){state=s; save(); render();} }
+    catch(e){ $('#bk_msg').textContent='백업 글자가 올바르지 않아요.'; }
+  };
+}
+render();
+</script>
+</body>
+</html>
