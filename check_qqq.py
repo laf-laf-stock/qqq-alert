@@ -1,4 +1,5 @@
-"""SPY·QQQ·TQQQ·SOXL 주봉 종가 기준 100주/200주 이동평균선 + RSI 점검, 텔레그램 알림.
+"""SPY·QQQ·TQQQ·SOXL 주봉 종가 기준 104주/208주 이동평균선 + RSI 점검, 텔레그램 알림.
+SOXL은 백테스트에서 고른 매수·매도 단계 알림(참고용)도 함께 보내요.
 
 안전 장치: '이번 주 금요일 마감 주봉'이 확인될 때까지 다시 조회하고,
 끝까지 확인되지 않으면 직전 주 데이터로 신호를 내지 않고 '확인 불가' 메시지를 보내요.
@@ -11,6 +12,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import yfinance as yf
 
 # 티커별 설정
@@ -24,6 +26,15 @@ TICKERS = {
 }
 RSI_PERIOD = 14
 RSI_LIMIT = 30
+MA_S, MA_L = 104, 208     # 이동평균 주 수 (2년, 4년). data.json의 d100/d200 키는 예전 이름 그대로 두었어요.
+
+# SOXL 매수·매도 규칙 (백테스트 2와 같은 정의)
+LAD_STEP = 0.10                                        # 매수: 사이클 시작가에서 -10%씩
+LAD_W = [10, 20, 30, 40, 100, 200, 400]                # 단계별 비율(합 800) = 예산 대비 %는 w/8 %
+SELL_RSI = (70, 75)                                    # 매도 1·2단계: RSI와 이격도 상위 조건 동시 충족
+SELL_Q = (80, 90)                                      # 이격도(208주선 대비) 분위수
+SELL_DD = -0.25                                        # 매도 3단계: 52주 고점 대비 -25%
+MIN_HISTORY = 104
 MAX_TRIES = 6      # 최신 주봉이 확인될 때까지 최대 조회 횟수
 WAIT_SEC = 240     # 조회 사이 대기 시간(초) → 최대 약 20분
 KST = timezone(timedelta(hours=9))
@@ -43,7 +54,7 @@ def expected_week_start(now_utc):
 
 
 def load_weekly(ticker, expected):
-    df = yf.download(ticker, period="10y", interval="1wk",
+    df = yf.download(ticker, period="max", interval="1wk",
                      auto_adjust=False, progress=False)
     if df.empty:
         raise RuntimeError("주가 데이터를 가져오지 못했어요.")
@@ -69,12 +80,107 @@ def weekly_rsi(close, period=RSI_PERIOD):
     return 100 - 100 / (1 + rs)
 
 
+def weekly_rsi_sma(close, period=RSI_PERIOD):
+    """참고용: 단순평균 방식 RSI (증권사 차트와 값이 다를 때 비교용)."""
+    delta = close.diff()
+    g = delta.clip(lower=0).rolling(period).mean()
+    l = (-delta.clip(upper=0)).rolling(period).mean()
+    return 100 - 100 / (1 + g / l)
+
+
+def soxl_replay(close):
+    """주봉 이력을 처음부터 다시 돌려 현재 매수 사이클/매도 단계 상태와 이번 주 이벤트를 구해요.
+
+    백테스트(backtest2.simulate)와 같은 규칙: 종가가 단기선 아래로 내려가면 매수 사이클 시작,
+    위로 올라오면 종료. 매수는 기준가에서 -10%씩 7단계, 매도 신호는 보유 구간에서 단계당 사이클에 한 번.
+    """
+    c = close.astype(float)
+    n = len(c)
+    ms = c.rolling(MA_S).mean().to_numpy()
+    ml = c.rolling(MA_L).mean()
+    rsi = weekly_rsi(c).to_numpy()
+    dist = (c / ml - 1).to_numpy()
+    dd = (c / c.rolling(52, min_periods=1).max() - 1).to_numpy()
+    cl = c.to_numpy()
+    pq = np.full((len(SELL_Q), n), np.nan)
+    for t in range(n):
+        h = dist[: t + 1]
+        h = h[~np.isnan(h)]
+        if len(h) >= MIN_HISTORY:
+            pq[:, t] = np.percentile(h, SELL_Q)
+    valid = np.where(~np.isnan(pq[0]))[0]
+    if len(valid) == 0:
+        raise RuntimeError("SOXL 규칙 계산에 필요한 데이터가 부족해요.")
+    start = int(valid[0])
+    masks = [(rsi >= SELL_RSI[0]) & (dist >= pq[0]),
+             (rsi >= SELL_RSI[1]) & (dist >= pq[1]),
+             dd <= SELL_DD]
+    phase, fired, ref, lvl = "HOLD", [False] * 3, 0.0, 0
+    events = []                                   # (인덱스, 종류, 값)
+    for t in range(start + 1, n):
+        price = cl[t]
+        if phase == "HOLD":
+            if price < ms[t]:
+                phase, ref, lvl = "BUY", price, 0
+                events.append((t, "START", ref))
+        elif price >= ms[t]:
+            phase, fired = "HOLD", [False] * 3
+            events.append((t, "END", price))
+        if phase == "BUY":
+            while lvl < len(LAD_W) and price <= ref * (1 - LAD_STEP) ** (lvl + 1):
+                lvl += 1
+                events.append((t, "BUY", lvl))
+        else:
+            for j in range(3):
+                if not fired[j] and masks[j][t]:
+                    fired[j] = True
+                    events.append((t, "SELL", j + 1))
+    return {"phase": phase, "ref": ref, "lvl": lvl, "fired": fired, "events": events,
+            "rsi": float(rsi[-1]), "dist": float(dist[-1]), "dd": float(dd[-1]),
+            "q": [float(x) for x in pq[:, -1]], "last": n - 1, "ma_s": float(ms[-1])}
+
+
+def soxl_lines(close):
+    st = soxl_replay(close)
+    last = st["last"]
+    now = [e for e in st["events"] if e[0] == last]
+    lines = ["", f"[SOXL 매수·매도 규칙 · 참고용, 백테스트 기준]"]
+    alert = False
+    c = float(close.iloc[-1])
+    for _, kind, v in now:
+        alert = True
+        if kind == "START":
+            lines.append(f"🔴 {MA_S}주선 아래로 내려와 매수 사이클이 시작됐어요. 기준가 ${v:,.2f}")
+        elif kind == "END":
+            lines.append(f"🟢 {MA_S}주선을 회복해 매수 사이클이 끝났어요. 매도 신호 단계가 초기화돼요.")
+        elif kind == "BUY":
+            trig = st["ref"] * (1 - LAD_STEP) ** v
+            lines.append(f"🔴 매수 {v}단계 도달 (종가 ${c:,.2f} ≤ ${trig:,.2f}): 다음 주 시가에 사이클 시작 때 현금의 {LAD_W[v - 1] / 8:.2f}% 매수")
+        elif kind == "SELL":
+            lines.append(f"🟠 매도 {v}단계 신호: 다음 주 시가에 현금화용 몫의 1/3 매도")
+    if st["phase"] == "BUY":
+        nxt = st["lvl"] + 1
+        if nxt <= len(LAD_W):
+            lines.append(f"· 매수 사이클 진행 중 (기준가 ${st['ref']:,.2f}, 현재 {st['lvl']}단계). "
+                         f"다음 {nxt}단계 ${st['ref'] * (1 - LAD_STEP) ** nxt:,.2f} ({LAD_W[nxt - 1] / 8:.2f}%)")
+        else:
+            lines.append("· 매수 사이클 진행 중 (7단계 모두 소진)")
+    else:
+        lines.append(f"· {MA_S}주선 위 (보유 구간). 이번 사이클에 발동된 매도 단계: "
+                     + (", ".join(f"{i + 1}단계" for i, f in enumerate(st["fired"]) if f) or "없음"))
+        lines.append(f"· 매도 조건: ①RSI≥{SELL_RSI[0]} & {MA_L}주선 이격도≥{st['q'][0] * 100:.0f}% "
+                     f"②RSI≥{SELL_RSI[1]} & 이격도≥{st['q'][1] * 100:.0f}% ③52주 고점 대비 {SELL_DD * 100:.0f}% 이하")
+        lines.append(f"  현재: RSI {st['rsi']:.1f}, 이격도 {st['dist'] * 100:+.0f}%, 52주 고점 대비 {st['dd'] * 100:+.0f}%")
+    lines.append("  (신호는 과거 데이터에 맞춘 규칙이에요. 투자 조언이 아니에요.)")
+    return alert, lines
+
+
 def analyze(ticker, cfg, close):
     """한 종목을 점검해 (알림 여부, 메시지 줄들, 저장용 데이터)를 돌려줘요."""
-    if len(close) < 201:
-        raise RuntimeError("200주선 계산에 필요한 데이터가 부족해요.")
-    ma100 = close.rolling(100).mean()
-    ma200 = close.rolling(200).mean()
+    if len(close) < MA_L + 1:
+        raise RuntimeError(f"{MA_L}주선 계산에 필요한 데이터가 부족해요.")
+    ma100 = close.rolling(MA_S).mean()      # 변수 이름은 예전 그대로 (data.json 키 호환)
+    ma200 = close.rolling(MA_L).mean()
     rsi = weekly_rsi(close)
 
     c, c_prev = float(close.iloc[-1]), float(close.iloc[-2])
@@ -82,7 +188,7 @@ def analyze(ticker, cfg, close):
     lines = [f"[{ticker}] {week_end} 주봉 마감 종가 ${c:,.2f}"]
     alert = False
 
-    for n, ma in ((100, ma100), (200, ma200)):
+    for n, ma in ((MA_S, ma100), (MA_L, ma200)):
         m, m_prev = float(ma.iloc[-1]), float(ma.iloc[-2])
         dist = (c / m - 1) * 100
         lines.append(f"· {n}주선 ${m:,.2f} (현재가 대비 {dist:+.1f}%)")
@@ -99,7 +205,7 @@ def analyze(ticker, cfg, close):
             lines.append(f"  ⚠️ 현재 {n}주선 아래에 있어요.")
 
     r = float(rsi.iloc[-1])
-    lines.append(f"· 주봉 RSI({RSI_PERIOD}) {r:.1f}")
+    lines.append(f"· 주봉 RSI({RSI_PERIOD}) {r:.1f}  (참고: 단순평균 방식 {float(weekly_rsi_sma(close).iloc[-1]):.1f})")
     if r <= RSI_LIMIT:
         if cfg["rsi_alert"]:
             lines.append(f"  🟣 RSI {RSI_LIMIT} 이하 (과매도 구간)!")
@@ -107,13 +213,20 @@ def analyze(ticker, cfg, close):
         else:
             lines.append(f"  (RSI {RSI_LIMIT} 이하 구간)")
 
+    if ticker == "SOXL":
+        a2, l2 = soxl_lines(close)
+        alert = alert or a2
+        lines += l2
+
+    # 공개 페이지용 데이터: 가격 원본은 빼고, 이평선 대비 거리(%)와 RSI만 저장해요.
+    d100 = (close / ma100 - 1) * 100
+    d200 = (close / ma200 - 1) * 100
     rows = []
     for d in close.index[-260:]:  # 최근 약 5년
         def f(s):
             v = s.loc[d]
             return None if v != v else round(float(v), 2)
-        rows.append({"date": str(d.date()), "close": f(close),
-                     "ma100": f(ma100), "ma200": f(ma200), "rsi": f(rsi)})
+        rows.append({"date": str(d.date()), "d100": f(d100), "d200": f(d200), "rsi": f(rsi)})
     return alert, lines, {"near": cfg["near"], "asof": str(week_end), "rows": rows}
 
 
@@ -126,6 +239,9 @@ def save_data(new_tickers):
             tickers = json.load(fp).get("tickers", {})
     except (OSError, ValueError):
         pass
+    # 예전 형식(가격 원본이 들어 있던 데이터)은 지우고 새 형식만 남겨요.
+    tickers = {k: v for k, v in tickers.items()
+               if v.get("rows") and "close" not in v["rows"][0]}
     tickers.update(new_tickers)
     out = {"updated": datetime.now(KST).strftime("%Y-%m-%d %H:%M KST"),
            "rsi_limit": RSI_LIMIT, "tickers": tickers}
