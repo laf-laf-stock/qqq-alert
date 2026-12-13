@@ -381,6 +381,8 @@ def simulate(F, masks, portion, buy, i0, tax=False, log=False):
         res["tax_paid"] = tax_paid + due
     if log:
         res["trades"] = trades
+        res["eq"] = eq
+        res["eq_dates"] = list(F["dates"][i0 + 1:])
     return res
 
 
