@@ -63,6 +63,12 @@ START_DATES = [("2000-01", "2000-01-01"), ("2007-10", "2007-10-01"),
                ("2018-01", "2018-01-01"), ("2021-11", "2021-11-01")]
 KST = timezone(timedelta(hours=9))
 
+# 실행 프리셋: `python backtest2.py 3x` (기본) 또는 `python backtest2.py 2x`
+PRESETS = {
+    "3x": {"lev": 3.0, "real": ("TQQQ", "SOXL"), "file": "backtest2", "title": "3배: TQQQ, SOXL"},
+    "2x": {"lev": 2.0, "real": ("QLD", "USD"), "file": "backtest2_2x", "title": "2배: QLD, USD"},
+}
+
 
 # ----------------------------- 데이터 -----------------------------
 def expected_week_start(now_utc):
@@ -126,8 +132,9 @@ def fetch_rf():
         return None
 
 
-def make_leveraged(under, rf_annual=None, lev=LEVERAGE, expense=EXPENSE):
+def make_leveraged(under, rf_annual=None, lev=None, expense=EXPENSE):
     """기초지수 일봉 → 매일 리셋되는 레버리지 일봉(시가/종가). 조달비용과 보수를 차감해요."""
+    lev = LEVERAGE if lev is None else lev
     c, o = under["Close"], under["Open"]
     r = c.pct_change()
     if rf_annual is not None:
@@ -464,8 +471,8 @@ def consistency(R):
     return rows
 
 
-def render(R, BH, T, meta, checks, notes, errors):
-    L = ["# 백테스트 2: 104/208주선, 매수 규칙 비교, 안정성 점검", "",
+def render(R, BH, T, meta, checks, notes, errors, lev=3.0, title="3배: TQQQ, SOXL"):
+    L = [f"# 백테스트 2 ({title}): 104/208주선, 매수 규칙 비교, 안정성 점검", "",
          f"생성: {datetime.now(KST).strftime('%Y-%m-%d %H:%M KST')}", "",
          "## 0. 규칙", "",
          f"- **이동평균**: {MA_S}주선(2년), {MA_L}주선(4년). 주봉 종가 기준이에요.",
@@ -485,11 +492,11 @@ def render(R, BH, T, meta, checks, notes, errors):
     L += [""]
     L += [f"- {x}" for x in notes] + [""]
     if checks:
-        L += ["**가상 3배가 실제 ETF와 얼마나 비슷한지** (겹치는 기간)", ""]
+        L += [f"**가상 {lev:g}배가 실제 ETF와 얼마나 비슷한지** (겹치는 기간)", ""]
         L += md_table(["비교", "기간", "주간 수익률 상관", "실제 연수익률", "가상 연수익률"],
                       [[k, f"{v['start']} ~ {v['end']}", f"{v['corr']:.3f}",
                         pct(v["cagr_real"]), pct(v["cagr_syn"])] for k, v in checks.items()])
-        L += ["", "가상 3배는 일별 3배 + 금리(^IRX) 조달비용 + 운용보수 0.95%를 반영한 근사치이고, 실제 스왑 비용·추적오차는 빠져 있어요.", ""]
+        L += ["", f"가상 {lev:g}배는 일별 {lev:g}배 + 금리(^IRX) 조달비용 + 운용보수 0.95%를 반영한 근사치이고, 실제 스왑 비용·추적오차는 빠져 있어요.", ""]
 
     # ---- 2. 요약
     C = consistency(R)
@@ -592,14 +599,15 @@ def render(R, BH, T, meta, checks, notes, errors):
           "- 낙폭은 현금을 포함한 총자산의 주봉 종가 기준이에요. 주중 실제 낙폭은 더 커요.",
           "- B 규칙은 사이클 시작가 기준으로 -52%(B1)나 -70%(B2)까지 내려가야 마지막 단계가 열려서, 큰 비중(100/200/400)은 깊은 폭락에서만 쓰여요. "
           "대신 그때는 대부분의 현금이 한꺼번에 들어가요.",
-          "- 가상 3배는 근사치예요. 실제 ETF와 차이가 있을 수 있고, 닷컴 버블과 2008년의 극단 구간은 특히 민감해요.",
+          f"- 가상 {lev:g}배는 근사치예요. 실제 ETF와 차이가 있을 수 있고, 닷컴 버블과 2008년의 극단 구간은 특히 민감해요.",
+          "- 매도·매수 임계값(RSI, 낙폭 %, B 단계 등)은 3배 기준으로 정했던 값 그대로예요. 2배에 맞춰 다시 조정하지 않았어요.",
           "- 이 표는 규칙을 비교하기 위한 자료이고 투자 조언이 아니에요.", ""]
     return "\n".join(L)
 
 
-def telegram_summary(R, errors):
+def telegram_summary(R, errors, title="3배: TQQQ, SOXL", file="backtest2"):
     C = sorted(consistency(R), key=lambda r: (r["both"], r["avg_c"]), reverse=True)
-    lines = ["📊 백테스트2 완료 (표는 저장소 docs/backtest2.md)", "",
+    lines = [f"📊 백테스트2 완료 [{title}] (표는 저장소 docs/{file}.md)", "",
              "연수익·낙폭 둘 다 B&H를 이긴 케이스 상위 (12개 중)"]
     for r in C[:5]:
         lines.append(f"· {BUY_NAMES[r['buy']]} / {FAM_NAMES[r['fam']]}: {r['both']}/12, "
