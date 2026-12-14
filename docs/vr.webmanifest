@@ -1,8 +1,9 @@
 {
+  "id": "./vr.html",
   "name": "VR 계산기",
   "short_name": "VR 계산기",
   "start_url": "./vr.html",
-  "scope": "./",
+  "scope": "./vr.html",
   "display": "standalone",
   "background_color": "#0f1419",
   "theme_color": "#0f1419",
