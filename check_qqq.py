@@ -81,7 +81,7 @@ def weekly_rsi(close, period=RSI_PERIOD):
 
 
 def weekly_rsi_sma(close, period=RSI_PERIOD):
-    """참고용: 단순평균 방식 RSI (증권사 차트와 값이 다를 때 비교용)."""
+    """단순평균 방식 RSI. 증권사 차트(RSI 14)와 같은 값이에요."""
     delta = close.diff()
     g = delta.clip(lower=0).rolling(period).mean()
     l = (-delta.clip(upper=0)).rolling(period).mean()
@@ -170,7 +170,7 @@ def soxl_lines(close):
                      + (", ".join(f"{i + 1}단계" for i, f in enumerate(st["fired"]) if f) or "없음"))
         lines.append(f"· 매도 조건: ①RSI≥{SELL_RSI[0]} & {MA_L}주선 이격도≥{st['q'][0] * 100:.0f}% "
                      f"②RSI≥{SELL_RSI[1]} & 이격도≥{st['q'][1] * 100:.0f}% ③52주 고점 대비 {SELL_DD * 100:.0f}% 이하")
-        lines.append(f"  현재: RSI {st['rsi']:.1f}, 이격도 {st['dist'] * 100:+.0f}%, 52주 고점 대비 {st['dd'] * 100:+.0f}%")
+        lines.append(f"  현재: RSI(Wilder, 백테스트 기준) {st['rsi']:.1f}, 이격도 {st['dist'] * 100:+.0f}%, 52주 고점 대비 {st['dd'] * 100:+.0f}%")
     lines.append("  (신호는 과거 데이터에 맞춘 규칙이에요. 투자 조언이 아니에요.)")
     return alert, lines
 
@@ -183,7 +183,7 @@ def analyze(ticker, cfg, close):
     ma200 = close.rolling(MA_L).mean()
     if ma100.iloc[-1] != ma100.iloc[-1] or ma200.iloc[-1] != ma200.iloc[-1]:
         raise RuntimeError(f"이동평균을 계산하지 못했어요 (주봉 {len(close)}개, 최근 {close.index[-1].date()}). 데이터에 빈 값이 있는지 확인이 필요해요.")
-    rsi = weekly_rsi(close)
+    rsi = weekly_rsi_sma(close)        # 증권사 차트와 같은 단순평균 방식
 
     c, c_prev = float(close.iloc[-1]), float(close.iloc[-2])
     week_end = close.index[-1].date() + timedelta(days=4)  # 그 주 금요일
@@ -207,7 +207,7 @@ def analyze(ticker, cfg, close):
             lines.append(f"  ⚠️ 현재 {n}주선 아래에 있어요.")
 
     r = float(rsi.iloc[-1])
-    lines.append(f"· 주봉 RSI({RSI_PERIOD}) {r:.1f}  (참고: 단순평균 방식 {float(weekly_rsi_sma(close).iloc[-1]):.1f})")
+    lines.append(f"· 주봉 RSI({RSI_PERIOD}) {r:.1f}  (참고: Wilder 방식 {float(weekly_rsi(close).iloc[-1]):.1f})")
     if r <= RSI_LIMIT:
         if cfg["rsi_alert"]:
             lines.append(f"  🟣 RSI {RSI_LIMIT} 이하 (과매도 구간)!")
