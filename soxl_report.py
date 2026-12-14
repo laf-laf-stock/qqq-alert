@@ -15,7 +15,13 @@ import pandas as pd
 
 import backtest2 as b2
 
-RULES = {"고수익형 (B1 + 과열꺾임 조합)": ("B1", "MIX"), "안정형 (B1 + 이격도 상위)": ("B1", "DIST")}
+NEW_W = [w / 28.0 for w in (1, 2, 3, 4, 5, 6, 7)]                       # 텔레그램 알림과 같은 비율
+OLD_W = [w / 800.0 for w in (10, 20, 30, 40, 100, 200, 400)]            # 이전 보고서 비율
+RULES = {
+    "알림 규칙: 점점 증가 + 고수익형 매도": ("B1", "MIX", NEW_W),
+    "점점 증가 + 안정형(이격도) 매도": ("B1", "DIST", NEW_W),
+    "(참고) 예전 비율 + 고수익형 매도": ("B1", "MIX", OLD_W),
+}
 PORTIONS = [0.2, 0.3, 0.5]
 
 
@@ -64,8 +70,9 @@ def run_dataset(name, df):
         bdates = F["dates"][i0 + 1:]
         entry = {"dataset": name, "start": label, "start_date": str(F["dates"][i0 + 1].date()),
                  "bh": {"cagr": cagr_of(beq, bdates), **drawdown_info(beq, bdates)}, "rules": []}
-        for rname, (buy, fam) in RULES.items():
+        for rname, (buy, fam, wts) in RULES.items():
             masks = b2.rung_masks(F, fam, "base")
+            b2.LAD_W = wts                                  # simulate가 이 값을 읽어요
             for p in PORTIONS:
                 res = b2.simulate(F, masks, p, buy, i0, log=True)
                 if res is None:
@@ -81,8 +88,9 @@ def render(results, notes, errors):
     L = ["# SOXL 규칙 요약: 수익률, 최대낙폭, 회복 기간", "",
          f"생성: {datetime.now(b2.KST).strftime('%Y-%m-%d %H:%M KST')}", "",
          "규칙: 104/208주선, 주봉 종가 신호, 다음 주 시가 체결, 비용 0.1%, 현금 이자 0. 매도는 현금화용 몫의 1/3씩 3단계.",
-         "- **고수익형**: 매수 B1(사이클 시작가에서 -10%씩 7단계) + 매도 '과열+꺾임 조합'(RSI70&이격도 상위20% / RSI75&상위10% / 52주 고점 대비 -25%).",
-         "- **안정형**: 매수 B1 + 매도 '이격도 상위'(상위 20/10/5%).",
+         "- **알림 규칙**(텔레그램과 동일): 매수 사이클 시작가에서 -10%씩 7단계, 단계별 비율 1/2/3/4/5/6/7(예산의 3.6~25%). "
+         "매도는 '과열+꺾임 조합'(RSI70&이격도 상위20% / RSI75&상위10% / 52주 고점 대비 -25%)을 현금화용 몫의 1/3씩.",
+         "- 비교용으로 안정형 매도(이격도 상위 20/10/5%)와, 이전 보고서의 매수 비율(10/20/30/40/100/200/400)도 같이 돌렸어요.",
          "- 규칙 후보 36개 중에서 수익이 높았던 것을 고른 거라 **과거에 맞춘 값**이에요. 앞으로도 이만큼 나온다는 뜻이 아니에요.",
          "- 회복 기간은 '최대낙폭 고점 → 그 고점을 다시 넘을 때까지'예요. 저점 이후 기간도 따로 보여줘요.", ""]
     L += [f"- {x}" for x in notes] + [""]
@@ -91,14 +99,14 @@ def render(results, notes, errors):
             b = e["bh"]
             L += [f"## {e['dataset']} · {e['start']} 시작 ({e['start_date']}~)", ""]
             rows = [["**Buy & Hold**", "–", pct(b["cagr"]), pct(b["mdd"]), f"{b['peak']} → {b['trough']}",
-                     b["rec"], weeks_text(b["w_trough_rec"]), weeks_text(b["w_total"]), weeks_text(b["w_longest_under"]), "–"]]
+                     b["rec"], weeks_text(b["w_trough_rec"]), weeks_text(b["w_total"]), weeks_text(b["w_longest_under"]), "–", pct(b["now_dd"])]]
             for r in e["rules"]:
                 rows.append([r["rule"], f"{int(r['portion'] * 100)}%", pct(r["cagr"]), pct(r["mdd"]),
                              f"{r['peak']} → {r['trough']}", r["rec"], weeks_text(r["w_trough_rec"]),
-                             weeks_text(r["w_total"]), weeks_text(r["w_longest_under"]), f"{r['cash_avg'] * 100:.0f}%"])
+                             weeks_text(r["w_total"]), weeks_text(r["w_longest_under"]), f"{r['cash_avg'] * 100:.0f}%", pct(r["now_dd"])])
             L += b2.md_table(["규칙", "현금화용", "연수익률", "최대낙폭", "낙폭 구간(고점 → 저점)", "회복일", "저점 → 회복",
-                              "고점 → 회복", "가장 긴 전고점 아래 기간", "평균 현금"], rows) + [""]
-            L += [f"- 지금 Buy & Hold는 전고점 대비 {pct(b['now_dd'])}", ""]
+                              "고점 → 회복", "가장 긴 전고점 아래 기간", "평균 현금", "지금 낙폭"], rows) + [""]
+            L += ["- '지금 낙폭'은 마지막 주 기준 평가금이 그때까지의 최고 평가금보다 몇 % 아래인지예요.", ""]
     for e in errors:
         L += [f"> ❌ {e}", ""]
     L += ["## 읽을 때 주의할 점", "",
@@ -121,7 +129,7 @@ def telegram_summary(results, errors):
             lines.append(f"{e['dataset']} (B&H {pct(b['cagr'])} / {pct(b['mdd'])}, 회복 {weeks_text(b['w_total'])})")
             for r in e["rules"]:
                 if r["portion"] == 0.3:
-                    lines.append(f"· {r['rule'].split(' ')[0]} 30%: {pct(r['cagr'])} / {pct(r['mdd'])}, 회복 {weeks_text(r['w_total'])}")
+                    lines.append(f"· {r['rule'][:12]} 30%: {pct(r['cagr'])} / {pct(r['mdd'])}, 회복 {weeks_text(r['w_total'])}, 지금 {pct(r['now_dd'])}")
     return "\n".join(lines + [""] + [f"❌ {x}" for x in errors])
 
 
