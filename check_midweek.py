@@ -85,11 +85,11 @@ def main():
     prev_all = load_state()
     first_run = prev_all is None
     prev_all = prev_all or {}
-    new_state, blocks, errors, skipped = dict(prev_all), [], {}, []
+    new_state, blocks, summ, errors, skipped = dict(prev_all), [], [], {}, []
     for ticker, cfg in cq.TICKERS.items():
         try:
             close = load_with_current_week(ticker, monday)
-        except LookupError as e:
+        except LookupError:
             skipped.append(ticker)
             continue
         except Exception as e:
@@ -97,11 +97,11 @@ def main():
             continue
         cur = evaluate(cfg, close)
         new_state[ticker] = cur["flags"]
+        summ.append(f"{ticker}  {cq.MA_S}주선 {cur['dist']['s']:+.1f}% · {cq.MA_L}주선 {cur['dist']['l']:+.1f}% · RSI {cur['rsi']:.1f}")
         if first_run:
             continue
         ev = events(ticker, cfg, prev_all.get(ticker, {}), cur)
         if ev:
-            asof = close.index[-1].date() + timedelta(days=min(now.weekday(), 4))
             blocks.append(f"[{ticker}] 임시 종가 ${cur['price']:,.2f}\n" + "\n".join(ev))
     if skipped and len(skipped) == len(cq.TICKERS):
         print("이번 주 데이터가 없어 건너뜁니다(휴장일 등).")
@@ -110,19 +110,17 @@ def main():
         cq.send_telegram("⚠️ 주중 점검 실패: " + " / ".join(f"{k}: {v}" for k, v in errors.items()))
         sys.exit(1)
     save_state(new_state)
+    table = "\n".join(summ)
     if first_run:
-        cq.send_telegram("✅ 주중 점검을 시작했어요. 평일 아침에 상태가 바뀌면 '임시' 알림이 와요. 확정 신호는 토요일 아침 주봉 알림을 기준으로 보세요.")
-        return
-    if blocks:
+        msg = "✅ 주중 점검을 시작했어요. 평일 아침마다 요약이 오고, 상태가 바뀌면 '임시' 알림이 함께 와요.\n\n" + table
+    elif blocks:
         msg = "🔔 주중 점검 (임시 · 금요일 마감 전)\n\n" + "\n\n".join(blocks)
-        msg += "\n\n※ 주봉 종가로 확정되기 전이라 금요일에 되돌려질 수 있어요. 확정은 토요일 아침 알림이에요."
-        if errors:
-            msg += "\n(일부 종목 조회 실패: " + ", ".join(errors) + ")"
-        cq.send_telegram(msg)
-    elif errors:
-        cq.send_telegram("⚠️ 주중 점검 일부 종목 조회 실패: " + " / ".join(f"{k}: {v}" for k, v in errors.items()))
+        msg += "\n\n※ 주봉 종가로 확정되기 전이라 금요일에 되돌려질 수 있어요. 확정은 토요일 아침 알림이에요.\n\n" + table
     else:
-        print("새로 바뀐 상태가 없어요.")
+        msg = "🌅 주중 점검 (임시) · 바뀐 것 없음\n" + table
+    if errors:
+        msg += "\n(일부 종목 조회 실패: " + ", ".join(errors) + ")"
+    cq.send_telegram(msg)
 
 
 if __name__ == "__main__":
